@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <title>Nutri-Score 2.0 & TÜBER Big Data Portalı</title>
+    <script src="https://unpkg.com/html5-qrcode"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <style>
+        :root { --primary: #2c3e50; --secondary: #27ae60; --accent: #2980b9; }
+        body { font-family: 'Segoe UI', sans-serif; background: #f4f7f6; margin: 0; padding: 20px; }
+        .container { max-width: 1100px; margin: auto; }
+        .dashboard { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+        .card { background: white; padding: 20px; border-radius: 12px; box-shadow: 0 4px 15px rgba(0,0,0,0.05); }
+        .full-width { grid-column: 1 / -1; }
+        h2, h3 { color: var(--primary); margin-top: 0; border-bottom: 2px solid #eee; padding-bottom: 10px; }
+        
+        #reader { width: 100%; border-radius: 8px; overflow: hidden; background: #000; display: none; }
+        .btn { padding: 12px 20px; border: none; border-radius: 6px; cursor: pointer; font-weight: bold; transition: 0.3s; width: 100%; margin: 5px 0; }
+        .btn-scan { background: var(--secondary); color: white; }
+        .btn-export { background: var(--primary); color: white; margin-top: 20px; }
+        
+        table { width: 100%; border-collapse: collapse; margin-top: 15px; font-size: 13px; }
+        th, td { border: 1px solid #ddd; padding: 10px; text-align: center; }
+        th { background: #f8f9fa; }
+        
+        .grade-badge { padding: 5px 12px; border-radius: 4px; color: white; font-weight: bold; }
+        .status-box { padding: 10px; border-radius: 6px; margin-bottom: 15px; font-weight: bold; text-align: center; background: #e8f4fd; color: #2980b9; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <div class="card full-width" style="text-align: center; margin-bottom: 20px;">
+        <h1>Nutri-Score 2.0 & TÜBER 2022 Validasyon Portalı</h1>
+        <p>Bilimsel Sorumlu: <strong>Prof. Dr. Emrah Can</strong> | Canlı Veri Merkezi Bağlantısı Aktif</p>
+    </div>
+
+    <div class="dashboard">
+        <div class="card">
+            <h3>📷 Canlı Ürün Tarama</h3>
+            <div id="status" class="status-box">Barkod taramaya hazır...</div>
+            <button class="btn btn-scan" id="scanBtn" onclick="startScanner()">Kamerayı Başlat</button>
+            <div id="reader"></div>
+            <hr>
+            <div id="current-product" style="font-size: 14px; line-height: 1.8;">
+                <strong>Ürün:</strong> <span id="p-name">-</span><br>
+                <strong>Enerji:</strong> <span id="p-energy">-</span> kJ | <strong>Şeker:</strong> <span id="p-sugar">-</span> g<br>
+                <strong>Sodyum:</strong> <span id="p-sodium">-</span> mg | <strong>Lif:</strong> <span id="p-fiber">-</span> g
+            </div>
+        </div>
+
+        <div class="card" id="analysis-panel">
+            <h3>📊 Otomatik Analiz Sonucu</h3>
+            <div id="result-display" style="text-align: center; display: none;">
+                <div id="ns-big-grade" style="font-size: 60px; font-weight: 900; margin: 10px 0;">-</div>
+                <div id="tuber-big-status" style="padding: 10px; border-radius: 8px; margin-bottom: 15px;">-</div>
+                <button class="btn" style="background: #34495e; color: white;" onclick="addToDatabase()">Veri Setine Ekle (+)</button>
+            </div>
+            <p id="placeholder-msg" style="color: #999; text-align: center;">Ürün tarandığında analiz burada belirecektir.</p>
+        </div>
+
+        <div class="card full-width">
+            <h3>📋 Araştırma Veri Seti (Appendix Table)</h3>
+            <div style="overflow-x: auto;">
+                <table id="data-table">
+                    <thead>
+                        <tr>
+                            <th>Barkod</th>
+                            <th>Ürün Adı</th>
+                            <th>Enerji (kJ)</th>
+                            <th>Şeker (g)</th>
+                            <th>Doymuş Yağ</th>
+                            <th>Tuz (g)</th>
+                            <th>Lif (g)</th>
+                            <th>Protein (g)</th>
+                            <th>Nutri-Score</th>
+                            <th>TÜBER</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        </tbody>
+                </table>
+            </div>
+            <button class="btn btn-export" onclick="exportToExcel()">Tüm Veri Setini Excel Olarak İndir (.xlsx)</button>
+        </div>
+    </div>
+</div>
+
+<script>
+    let currentData = null;
+    let database = [];
+
+    // --- KAMERA VE API MODÜLÜ ---
+    function startScanner() {
+        const scanner = new Html5Qrcode("reader");
+        document.getElementById('reader').style.display = 'block';
+        document.getElementById('scanBtn').style.display = 'none';
+        
+        scanner.start({ facingMode: "environment" }, { fps: 10, qrbox: 250 }, 
+        (barcode) => {
+            scanner.stop();
+            document.getElementById('reader').style.display = 'none';
+            document.getElementById('scanBtn').style.display = 'block';
+            fetchFromOFF(barcode);
+        });
+    }
+
+    function fetchFromOFF(barcode) {
+        updateStatus("Veri merkezine bağlanılıyor...", "#2980b9");
+        fetch(`https://world.openfoodfacts.org/api/v0/product/${barcode}.json`)
+        .then(res => res.json())
+        .then(data => {
+            if(data.status === 1) {
+                const p = data.product;
+                const n = p.nutriments;
+                currentData = {
+                    barcode: barcode,
+                    name: p.product_name || "Bilinmeyen Ürün",
+                    energy: n['energy-kj_100g'] || (n['energy-kcal_100g'] * 4.184).toFixed(0),
+                    sugar: n['sugars_100g'] || 0,
+                    satfat: n['saturated-fat_100g'] || 0,
+                    salt: n['salt_100g'] || 0,
+                    sodium: (n['salt_100g'] * 400) || 0,
+                    fiber: n['fiber_100g'] || 0,
+                    protein: n['proteins_100g'] || 0
+                };
+                displayProduct();
+                runAnalysis();
+            } else {
+                updateStatus("Ürün bulunamadı! Manuel giriş yapınız.", "#c0392b");
+            }
+        });
+    }
+
+    // --- ANALİZ VE SKORLAMA MODÜLÜ (NS 2.0 & TÜBER) ---
+    function runAnalysis() {
+        const d = currentData;
+        
+        // Negatif Puanlar
+        const getPts = (val, steps) => steps.filter(s => val > s).length;
+        const n_en = getPts(d.energy, [335, 670, 1005, 1340, 1675, 2010, 2345, 2680, 3015, 3350]);
+        const n_sug = getPts(d.sugar, [3.4, 6.8, 10, 13.5, 17, 20, 24, 27, 31, 34, 37, 41, 44, 48, 51]);
+        const n_fat = getPts(d.satfat, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+        const n_na = getPts(d.sodium, [90, 180, 270, 360, 450, 540, 630, 720, 810, 900, 990, 1080, 1170, 1260, 1350, 1440, 1530, 1620, 1710, 1800]);
+        
+        const totalN = n_en + n_sug + n_fat + n_na;
+        const p_fib = getPts(d.fiber, [0.9, 1.8, 2.7, 3.6, 4.5]);
+        const p_prot = getPts(d.protein, [1.6, 3.2, 4.8, 6.4, 8, 9.6, 11]);
+
+        let score = (totalN >= 11) ? totalN - p_fib : totalN - (p_fib + p_prot);
+
+        // Harf Notu
+        const grades = ["A", "B", "C", "D", "E"];
+        const colors = ["#038141", "#85BB2F", "#FECB02", "#EE8100", "#E63E11"];
+        let idx = score <= -1 ? 0 : score <= 2 ? 1 : score <= 10 ? 2 : score <= 18 ? 3 : 4;
+        
+        currentData.nsGrade = grades[idx];
+        currentData.nsColor = colors[idx];
+        currentData.score = score;
+
+        // TÜBER 2022 (Şeker < 10, Lif > 6, Tuz < 1.25)
+        const tuberOk = (d.sugar <= 10 && d.fiber >= 6 && d.salt <= 1.25);
+        currentData.tuber = tuberOk ? "1 (Uyumlu)" : "0 (Uyumsuz)";
+
+        showAnalysisUI();
+    }
+
+    // --- UI VE VERİ TABANI MODÜLÜ ---
+    function displayProduct() {
+        document.getElementById('p-name').innerText = currentData.name;
+        document.getElementById('p-energy').innerText = currentData.energy;
+        document.getElementById('p-sugar').innerText = currentData.sugar;
+        document.getElementById('p-sodium').innerText = currentData.sodium.toFixed(0);
+        document.getElementById('p-fiber').innerText = currentData.fiber;
+        updateStatus("Ürün Analiz Edildi ✅", "#27ae60");
+    }
+
+    function showAnalysisUI() {
+        document.getElementById('placeholder-msg').style.display = 'none';
+        const resDiv = document.getElementById('result-display');
+        resDiv.style.display = 'block';
+        
+        const nsDiv = document.getElementById('ns-big-grade');
+        nsDiv.innerText = currentData.nsGrade;
+        nsDiv.style.color = currentData.nsColor;
+
+        const tuberDiv = document.getElementById('tuber-big-status');
+        tuberDiv.innerText = "TÜBER: " + currentData.tuber;
+        tuberDiv.style.background = currentData.tuber.includes("1") ? "#d4edda" : "#f8d7da";
+        tuberDiv.style.color = currentData.tuber.includes("1") ? "#155724" : "#721c24";
+    }
+
+    function addToDatabase() {
+        database.push({...currentData});
+        const tbody = document.querySelector("#data-table tbody");
+        const row = `<tr>
+            <td>${currentData.barcode}</td>
+            <td>${currentData.name}</td>
+            <td>${currentData.energy}</td>
+            <td>${currentData.sugar}</td>
+            <td>${currentData.satfat}</td>
+            <td>${currentData.salt}</td>
+            <td>${currentData.fiber}</td>
+            <td>${currentData.protein}</td>
+            <td><span class="grade-badge" style="background:${currentData.nsColor}">${currentData.nsGrade}</span></td>
+            <td>${currentData.tuber}</td>
+        </tr>`;
+        tbody.innerHTML += row;
+        updateStatus("Veri Setine Kaydedildi (" + database.length + ")", "#2c3e50");
+    }
+
+    function exportToExcel() {
+        const ws = XLSX.utils.json_to_sheet(database);
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, "Araştırma Verileri");
+        XLSX.writeFile(wb, "EmrahCan_NutriScore_VeriSeti.xlsx");
+    }
+
+    function updateStatus(msg, color) {
+        const s = document.getElementById('status');
+        s.innerText = msg;
+        s.style.color = color;
+    }
+</script>
+</body>
+</html>
